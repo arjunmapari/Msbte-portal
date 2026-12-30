@@ -1,153 +1,458 @@
-import { useState } from 'react';
-import { MODEL_ANSWER_BRANCHES, SEMS, bOf } from '../constants.js';
+import { useState, useEffect, useMemo } from 'react';
+import { MODEL_ANSWER_BRANCHES, SEMS, bOf, dlUrlFn } from '../constants.js';
+import { PageHeader, Breadcrumb, BackBar, EmptyState, ConfirmModal } from '../components/UI.jsx';
+import { BranchIcon, Download, Eye, FileText, Filter, FolderOpen, Search, Trash2, X, ArrowRight } from '../components/Icons.jsx';
 
-export default function BrowsePage({ papers, onView, isAdmin, onDel }) {
-  const [selB, setSelB] = useState(null);
-  const [selS, setSelS] = useState(null);
+export default function BrowsePage({ papers, onView, isAdmin, onDel, initialFilters = null }) {
+  const [selB, setSelB] = useState(initialFilters?.branch || null);
+  const [selS, setSelS] = useState(initialFilters?.sem || null);
   const [selSubject, setSelSubject] = useState(null);
+
+  const [searchQ, setSearchQ] = useState(initialFilters?.search || '');
+  const [paperTypeFilter, setPaperTypeFilter] = useState(initialFilters?.paperType || 'All');
+  const [seasonFilter, setSeasonFilter] = useState('All');
+  const [yearFilter, setYearFilter] = useState('All');
+  const [confirmDelId, setConfirmDelId] = useState(null);
+
+  useEffect(() => {
+    if (!initialFilters) return;
+    if (initialFilters.branch !== undefined) setSelB(initialFilters.branch || null);
+    if (initialFilters.sem !== undefined) setSelS(initialFilters.sem || null);
+    if (initialFilters.paperType !== undefined) setPaperTypeFilter(initialFilters.paperType || 'All');
+    if (initialFilters.search !== undefined) setSearchQ(initialFilters.search || '');
+    setSelSubject(null);
+  }, [initialFilters]);
+
+  const years = useMemo(() => {
+    const uniq = Array.from(new Set(papers.map(p => p.year).filter(Boolean)));
+    return uniq.sort((a, b) => String(b).localeCompare(String(a)));
+  }, [papers]);
+
+  const hasGlobalSearch = searchQ.trim().length > 0 || paperTypeFilter !== 'All' || seasonFilter !== 'All' || yearFilter !== 'All';
+
+  const matchingGlobal = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    return papers.filter(p => {
+      if (selB && p.branch !== selB) return false;
+      if (selS && p.sem !== selS) return false;
+      if (paperTypeFilter !== 'All' && (p.paperType || 'Model Answer') !== paperTypeFilter) return false;
+      if (seasonFilter !== 'All' && p.season !== seasonFilter) return false;
+      if (yearFilter !== 'All' && String(p.year) !== String(yearFilter)) return false;
+      if (q) {
+        const hay = `${p.subject || ''} ${p.code || ''} ${p.branch || ''} ${p.year || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [papers, selB, selS, paperTypeFilter, seasonFilter, yearFilter, searchQ]);
+
+  const resetFilters = () => {
+    setSearchQ('');
+    setPaperTypeFilter('All');
+    setSeasonFilter('All');
+    setYearFilter('All');
+  };
+
   const b = selB ? bOf(selB) : null;
 
-  if (!selB) return (
-    <div className="page-wrap">
-      <div style={{ marginBottom: '1.75rem' }}>
-        <p style={{ fontSize: '.7rem', fontWeight: 800, color: '#1a4fa0', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '.375rem' }}>Model Answer Papers</p>
-        <h2 style={{ fontSize: 'clamp(1.25rem,4vw,1.75rem)', fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", color: '#0f172a' }}>Browse by Branch</h2>
-        <p style={{ color: '#64748b', fontSize: '.875rem', marginTop: '.25rem' }}>Select your engineering branch to get started</p>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: '1.125rem' }} className="branches-grid">
-        {MODEL_ANSWER_BRANCHES.map((br, i) => {
-          const cnt = papers.filter(p => p.branch === br.code).length;
-          return (
-            <div key={br.code} onClick={() => setSelB(br.code)}
-              className="branch-card"
-              style={{ background: '#fff', borderRadius: 20, padding: '1.25rem .875rem 1.125rem', cursor: 'pointer', textAlign: 'center', border: '2px solid #e8f0fe', boxShadow: '0 2px 12px rgba(13,50,120,.06)', transition: 'all .22s cubic-bezier(.4,0,.2,1)', animation: `fadeUp ${.25 + i * .05}s ease both`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0 }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = '#93c5fd'; e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 16px 36px rgba(13,50,120,.14)'; e.currentTarget.style.background = '#f8fbff'; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = '#e8f0fe'; e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 2px 12px rgba(13,50,120,.06)'; e.currentTarget.style.background = '#fff'; }}>
-              <div className="branch-icon" style={{ width: 60, height: 60, borderRadius: 16, background: 'linear-gradient(145deg,#e8f4ff,#dbeafe)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.875rem', marginBottom: '.75rem', boxShadow: '0 4px 14px rgba(26,79,160,.1)', flexShrink: 0 }}>{br.icon}</div>
-              <div style={{ fontWeight: 900, color: '#0f172a', fontSize: '1rem', fontFamily: "'Space Grotesk',sans-serif", lineHeight: 1, marginBottom: '.3rem' }}>{br.code}</div>
-              <div className="branch-name" style={{ fontSize: '.7rem', color: '#64748b', lineHeight: 1.35, marginBottom: '.75rem', minHeight: '2rem' }}>{br.name}</div>
-              <div style={{ background: '#eff6ff', color: '#1a4fa0', fontSize: '.68rem', fontWeight: 700, padding: '4px 12px', borderRadius: 9999, border: '1.5px solid #bfdbfe', letterSpacing: '.3px', whiteSpace: 'nowrap' }}>
-                {cnt > 0 ? `${cnt} papers` : 'View'}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+  const breadcrumbs = [
+    { label: 'Model Answer Papers', onClick: () => { setSelB(null); setSelS(null); setSelSubject(null); } },
+    ...(b ? [{ label: `${b.code} · ${b.name}`, onClick: () => { setSelS(null); setSelSubject(null); } }] : []),
+    ...(selS ? [{ label: `Semester ${selS}`, onClick: () => setSelSubject(null) }] : []),
+    ...(selSubject ? [{ label: selSubject }] : []),
+  ];
 
-  if (!selS) return (
-    <div className="page-wrap">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.75rem', flexWrap: 'wrap' }}>
-        <button className="back-btn" onClick={() => setSelB(null)}>← Back</button>
-        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, fontFamily: "'Space Grotesk',sans-serif" }}>{b.icon} {b.name}</h2>
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.625rem' }}>
-        {SEMS.map(s => (
-          <button key={s} onClick={() => setSelS(s)}
-            style={{ background: '#fff', border: '2px solid var(--g200)', borderRadius: 14, padding: '1rem', cursor: 'pointer', fontFamily: 'Inter', flex: '1 1 calc(33% - .5rem)', minWidth: 80, maxWidth: 160, textAlign: 'center', transition: 'all .2s', boxShadow: 'var(--sh-sm)' }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = b.color; e.currentTarget.style.transform = 'translateY(-3px)'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--g200)'; e.currentTarget.style.transform = 'none'; }}>
-            <div style={{ fontSize: '2rem', fontWeight: 900, color: b.color, fontFamily: "'Space Grotesk',sans-serif" }}>{s}</div>
-            <div style={{ fontSize: '.8rem', color: 'var(--g500)', marginTop: 4 }}>Semester {s}</div>
-            <div style={{ marginTop: 8, background: b.bg, color: b.dark, fontSize: '.7rem', fontWeight: 700, padding: '2px 10px', borderRadius: 9999, display: 'inline-block' }}>{papers.filter(p => p.branch === selB && p.sem === s).length} papers</div>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+  const renderPaperCard = (p) => {
+    const type = p.paperType || 'Model Answer';
+    const typeBadge =
+      type === 'Question Paper' ? 'badge-warning' : type === 'Solving Paper' ? 'badge-cyan' : 'badge-success';
+    const accentColor =
+      type === 'Question Paper' ? '#D97706' : type === 'Solving Paper' ? '#06B6D4' : '#2563EB';
+    const dlHref = p.dlUrl || dlUrlFn(p.pdfUrl);
+    const sessionLabel = [p.season, p.year].filter(Boolean).join(' ');
+    const isSummer = p.season === 'Summer';
 
-  const filtered = papers.filter(p => p.branch === selB && p.sem === selS);
-  const grouped = {};
-  filtered.forEach(p => { if (!grouped[p.subject]) grouped[p.subject] = []; grouped[p.subject].push(p); });
-  const subjects = Object.keys(grouped).sort();
+    return (
+      <div
+        key={p.id}
+        className="card card-hover"
+        style={{
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {/* Crisp top accent strip */}
+        <div style={{ height: 3, background: accentColor, flexShrink: 0 }} />
 
-  if (!selSubject) return (
-    <div className="page-wrap">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.75rem', flexWrap: 'wrap' }}>
-        <button className="back-btn" onClick={() => setSelS(null)}>← Back</button>
-        <h2 style={{ fontSize: '1.375rem', fontWeight: 800, fontFamily: "'Space Grotesk',sans-serif" }}>{b.icon} {b.name} — Semester {selS}</h2>
-      </div>
-      {subjects.length === 0
-        ? <div className="empty"><div className="empty-icon">📂</div><p style={{ fontWeight: 700, color: 'var(--g600)' }}>No subjects found</p></div>
-        : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(260px,100%),1fr))', gap: '1.25rem' }}>
-          {subjects.map((subject, i) => {
-            const sp = grouped[subject];
-            return (
-              <div key={subject} onClick={() => setSelSubject(subject)}
-                style={{ background: '#fff', borderRadius: 22, padding: 0, cursor: 'pointer', border: '1.5px solid #e8f0fe', boxShadow: '0 4px 20px rgba(13,50,120,.08)', transition: 'all .25s cubic-bezier(.4,0,.2,1)', animation: `fadeUp ${.3 + i * .05}s ease`, overflow: 'hidden', position: 'relative', display: 'flex', flexDirection: 'column' }}
-                onMouseEnter={e => { e.currentTarget.style.borderColor = '#1a4fa0'; e.currentTarget.style.transform = 'translateY(-6px)'; e.currentTarget.style.boxShadow = '0 20px 48px rgba(13,50,120,.18)'; }}
-                onMouseLeave={e => { e.currentTarget.style.borderColor = '#e8f0fe'; e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 20px rgba(13,50,120,.08)'; }}>
-                <div style={{ height: 5, background: `linear-gradient(90deg,${['#1a4fa0', '#2563eb', '#0d3278', '#3b82f6', '#1e40af', '#0369a1', '#0891b2', '#7c3aed'][i % 8]},${['#60a5fa', '#93c5fd', '#3b82f6', '#6366f1', '#38bdf8', '#818cf8', '#a78bfa', '#34d399'][i % 8]})`, flexShrink: 0 }} />
-                <div style={{ padding: '1.375rem 1.375rem 1.25rem', flex: 1, display: 'flex', flexDirection: 'column', gap: '.875rem' }}>
-                  <div style={{ width: 68, height: 68, borderRadius: 18, background: 'linear-gradient(135deg,#eff6ff,#dbeafe)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 4px 14px rgba(26,79,160,.12)', position: 'relative', overflow: 'hidden' }}>
-                    <svg width="36" height="44" viewBox="0 0 36 44" fill="none">
-                      <rect x="2" y="2" width="32" height="40" rx="4" fill="white" stroke="#bfdbfe" strokeWidth="1.2" />
-                      <rect x="2" y="2" width="32" height="11" rx="4" fill={`url(#ga${i})`} />
-                      <defs>
-                        <linearGradient id={`ga${i}`} x1="2" y1="2" x2="34" y2="13">
-                          <stop stopColor={['#1a4fa0', '#2563eb', '#0d3278', '#7c3aed', '#0369a1', '#0891b2', '#1e40af', '#3b82f6'][i % 8]} />
-                          <stop offset="1" stopColor={['#60a5fa', '#93c5fd', '#3b82f6', '#a78bfa', '#38bdf8', '#6366f1', '#818cf8', '#2dd4bf'][i % 8]} />
-                        </linearGradient>
-                      </defs>
-                      <rect x="7" y="17" width="22" height="2" rx="1" fill="#bfdbfe" />
-                      <rect x="7" y="22" width="16" height="2" rx="1" fill="#dbeafe" />
-                      <rect x="7" y="27" width="19" height="2" rx="1" fill="#e0f2fe" />
-                      <rect x="7" y="32" width="12" height="2" rx="1" fill="#f0f9ff" />
-                    </svg>
-                  </div>
-                  <h3 style={{ fontSize: '.9375rem', fontWeight: 800, fontFamily: "'Space Grotesk',sans-serif", color: '#0f172a', lineHeight: 1.4, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', flex: 1 }}>{subject}</h3>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '.75rem', borderTop: '1px solid #f0f6ff' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '.375rem' }}>
-                      <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }} />
-                      <span style={{ color: '#475569', fontSize: '.78rem', fontWeight: 600 }}>{sp.length} Model Answer{sp.length !== 1 ? "s" : ""}</span>
-                    </div>
-                    <div style={{ background: '#eff6ff', color: '#1a4fa0', fontSize: '.75rem', fontWeight: 700, padding: '5px 14px', borderRadius: 9999, border: '1.5px solid #dbeafe', whiteSpace: 'nowrap' }}>View →</div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      }
-    </div>
-  );
+        <div
+          style={{
+            padding: '1.15rem 1.25rem 1.15rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.875rem',
+            flex: 1,
+          }}
+        >
+          {/* Top Row: Paper Type + Subject Code (never wraps into orphan line) */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <span className={`badge ${typeBadge}`}>{type}</span>
+            {p.code && (
+              <span
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  color: 'var(--navy)',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  background: 'var(--surface-muted)',
+                  border: '1px solid var(--border)',
+                  padding: '0.18rem 0.55rem',
+                  borderRadius: 6,
+                  flexShrink: 0,
+                }}
+              >
+                {p.code}
+              </span>
+            )}
+          </div>
 
-  const subjectPapers = grouped[selSubject] || [];
-  return (
-    <div className="page-wrap">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-        <button className="back-btn" onClick={() => setSelSubject(null)}>← Back</button>
-        <div>
-          <h2 style={{ fontSize: '1.375rem', fontWeight: 800, fontFamily: "'Space Grotesk',sans-serif", color: 'var(--g900)' }}>{selSubject}</h2>
-          <p style={{ color: 'var(--g500)', fontSize: '.875rem', marginTop: 2 }}>{b.icon} {b.name} · Semester {selS} · {subjectPapers.length} Model Answer{subjectPapers.length !== 1 ? "s" : ""}</p>
-        </div>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(280px,100%),1fr))', gap: '1rem' }}>
-        {subjectPapers.map((p, i) => (
-          <div key={p.id}
-            style={{ background: '#fafbfc', borderRadius: 14, padding: '1.25rem', border: '2px solid var(--g100)', transition: 'all .25s', animation: `fadeUp ${.3 + i * .05}s ease` }}
-            onMouseEnter={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#1a4fa0aa'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = '#fafbfc'; e.currentTarget.style.borderColor = 'var(--g100)'; e.currentTarget.style.transform = 'none'; }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '.875rem', gap: '.5rem', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', gap: '.4rem', flexWrap: 'wrap' }}>
-                <span style={{ background: '#dbeafe', color: '#0d3278', fontSize: '.7rem', fontWeight: 700, padding: '3px 10px', borderRadius: 9999 }}>{p.year}</span>
-                <span style={{ background: 'var(--g100)', color: 'var(--g600)', fontSize: '.7rem', fontWeight: 700, padding: '3px 10px', borderRadius: 9999 }}>Scheme {p.scheme}</span>
-                {p.season && <span style={{ background: p.season === 'Summer' ? '#fed7aa' : '#bae6fd', color: p.season === 'Summer' ? '#9a3412' : '#0c4a6e', fontSize: '.68rem', fontWeight: 700, padding: '3px 10px', borderRadius: 9999 }}>{p.season}</span>}
-              </div>
-              <span style={{ color: 'var(--g400)', fontSize: '.75rem', fontFamily: 'monospace' }}>{p.code}</span>
-            </div>
-            <div style={{ fontWeight: 700, fontSize: '.9rem', color: 'var(--g900)', marginBottom: '.875rem' }}>
-              <span style={{ background: p.paperType === 'Question Paper' ? '#fef3c7' : p.paperType === 'Solving Paper' ? '#e0f2fe' : '#dcfce7', color: p.paperType === 'Question Paper' ? '#92400e' : p.paperType === 'Solving Paper' ? '#075985' : '#166534', fontSize: '.8rem', fontWeight: 700, padding: '5px 12px', borderRadius: 9999 }}>{p.paperType || 'Model Answer'}</span>
-            </div>
-            <div style={{ display: 'flex', gap: '.625rem', flexWrap: 'wrap' }}>
-              <button onClick={() => onView(p)} style={{ background: 'linear-gradient(135deg,#0d3278,#1a4fa0)', color: '#fff', border: 'none', padding: '.5rem 1rem', borderRadius: 9, fontWeight: 700, cursor: 'pointer', fontSize: '.8rem', fontFamily: 'Inter', flex: 1 }}>👁 View PDF</button>
-              <a href={p.dlUrl || p.pdfUrl} target="_blank" rel="noreferrer" style={{ background: '#fff', border: '2px solid #1a4fa044', color: '#0d3278', padding: '.5rem 1rem', borderRadius: 9, fontWeight: 700, fontSize: '.8rem', textDecoration: 'none' }}>⬇</a>
-              {isAdmin && <button onClick={() => onDel(p.id)} style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '.5rem .75rem', borderRadius: 9, cursor: 'pointer', fontWeight: 700, fontSize: '.8rem', fontFamily: 'Inter' }}>🗑</button>}
+          {/* Subject Title + Clean Single-Line Exam Metadata */}
+          <div style={{ flex: 1 }}>
+            <h3
+              className="clamp-2"
+              style={{
+                fontSize: '1.1rem',
+                fontWeight: 800,
+                color: 'var(--navy)',
+                lineHeight: 1.3,
+                marginBottom: '0.4rem',
+              }}
+            >
+              {p.subject}
+            </h3>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                flexWrap: 'wrap',
+                fontSize: '0.82rem',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {sessionLabel && (
+                <span style={{ fontWeight: 700, color: isSummer ? '#B45309' : '#0E7490' }}>
+                  {sessionLabel}
+                </span>
+              )}
+              {sessionLabel && p.scheme && <span style={{ opacity: 0.45 }}>•</span>}
+              {p.scheme && <span>Scheme {p.scheme}</span>}
+              {(sessionLabel || p.scheme) && <span style={{ opacity: 0.45 }}>•</span>}
+              <span>{p.branch} · Sem {p.sem}</span>
             </div>
           </div>
-        ))}
+
+          {/* Action Footer */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              paddingTop: '0.8rem',
+              borderTop: '1px solid var(--border-soft)',
+            }}
+          >
+            <button type="button" onClick={() => onView(p)} className="btn btn-primary btn-sm" style={{ flex: 1 }}>
+              <Eye size={15} /> View PDF
+            </button>
+            {dlHref && (
+              <a
+                href={dlHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-outline btn-sm"
+                title="Download PDF"
+                aria-label={`Download ${p.subject}`}
+                style={{ width: 38, padding: 0, flexShrink: 0 }}
+              >
+                <Download size={15} />
+              </a>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelId(p.id)}
+                className="btn btn-danger btn-sm"
+                title="Delete paper"
+                aria-label="Delete paper"
+                style={{ width: 38, padding: 0, flexShrink: 0 }}
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
+    );
+  };
+
+  // Search & Filter Toolbar
+  const filterToolbar = (
+    <div className="card card-padded" style={{ marginBottom: '1.5rem' }}>
+      <div className="browse-filter-grid">
+        <div className="search-wrap browse-search-span">
+          <span className="search-icon"><Search size={17} /></span>
+          <input
+            className="search-input"
+            value={searchQ}
+            onChange={e => setSearchQ(e.target.value)}
+            placeholder="Search subject name, subject code (e.g. 22317), or branch..."
+            aria-label="Search papers"
+          />
+          {searchQ && (
+            <button type="button" className="search-clear" onClick={() => setSearchQ('')} aria-label="Clear search">
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        <select
+          className="form-select"
+          value={paperTypeFilter}
+          onChange={e => setPaperTypeFilter(e.target.value)}
+          aria-label="Filter by paper type"
+        >
+          <option value="All">All Paper Types</option>
+          <option value="Model Answer">Model Answer</option>
+          <option value="Question Paper">Question Paper</option>
+          <option value="Solving Paper">Solving Paper</option>
+        </select>
+
+        <select
+          className="form-select"
+          value={seasonFilter}
+          onChange={e => setSeasonFilter(e.target.value)}
+          aria-label="Filter by exam season"
+        >
+          <option value="All">All Seasons</option>
+          <option value="Winter">Winter</option>
+          <option value="Summer">Summer</option>
+        </select>
+
+        <select
+          className="form-select"
+          value={yearFilter}
+          onChange={e => setYearFilter(e.target.value)}
+          aria-label="Filter by year"
+        >
+          <option value="All">All Years</option>
+          {years.map(y => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </div>
+
+      {hasGlobalSearch && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.875rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-soft)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            <Filter size={14} style={{ color: 'var(--blue)' }} />
+            <span>Showing <strong>{matchingGlobal.length}</strong> matching document{matchingGlobal.length !== 1 ? 's' : ''}</span>
+          </div>
+          <button type="button" onClick={resetFilters} className="btn btn-ghost btn-sm">
+            Reset Filters
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="page-wrap">
+      <ConfirmModal
+        open={!!confirmDelId}
+        title="Delete Paper?"
+        message="This will permanently remove the selected paper from the repository."
+        confirmLabel="Delete"
+        onCancel={() => setConfirmDelId(null)}
+        onConfirm={() => {
+          onDel(confirmDelId);
+          setConfirmDelId(null);
+        }}
+      />
+
+      <PageHeader
+        tag="EXAMINATION REPOSITORY"
+        badge={`${papers.length} Indexed`}
+        title="Model Answer & Exam Papers"
+        subtitle="Browse MSBTE diploma papers by branch, semester, and subject, or search directly by subject code."
+      />
+
+      <Breadcrumb items={breadcrumbs} />
+
+      {!selSubject && filterToolbar}
+
+      {/* Direct Filter Results Mode */}
+      {!selSubject && hasGlobalSearch ? (
+        matchingGlobal.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No matching papers found"
+            description="Try clearing one of your active filters or searching a different subject code."
+            action={<button type="button" onClick={resetFilters} className="btn btn-primary btn-sm">Clear Filters</button>}
+          />
+        ) : (
+          <div className="grid-auto">
+            {matchingGlobal.map(renderPaperCard)}
+          </div>
+        )
+      ) : !selB ? (
+        /* Step 1: Select Branch */
+        <div>
+          <div style={{ marginBottom: '1rem' }}>
+            <h2 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--navy)' }}>Select Engineering Branch</h2>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>Choose a department to inspect semester-wise subjects</p>
+          </div>
+          <div className="grid-branches">
+            {MODEL_ANSWER_BRANCHES.map(br => {
+              const cnt = papers.filter(p => p.branch === br.code).length;
+              return (
+                <button
+                  key={br.code}
+                  type="button"
+                  onClick={() => setSelB(br.code)}
+                  className="card card-hover"
+                  style={{ padding: '1.25rem 1rem', cursor: 'pointer', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}
+                >
+                  <div style={{ width: 52, height: 52, borderRadius: 14, background: 'var(--blue-soft)', color: 'var(--blue)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.25rem' }}>
+                    <BranchIcon name={br.iconName} size={24} />
+                  </div>
+                  <div style={{ fontFamily: "'Manrope', sans-serif", fontWeight: 800, fontSize: '1.05rem', color: 'var(--navy)' }}>{br.code}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.35, minHeight: '2.1rem' }}>{br.name}</div>
+                  <span className="badge badge-blue" style={{ marginTop: 'auto' }}>
+                    {cnt} {cnt === 1 ? 'paper' : 'papers'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : !selS ? (
+        /* Step 2: Select Semester */
+        <div>
+          <BackBar
+            onBack={() => setSelB(null)}
+            title={`${b.code} — ${b.name}`}
+            subtitle="Select semester to view available subjects"
+          />
+          <div className="grid-semesters">
+            {SEMS.map(s => {
+              const cnt = papers.filter(p => p.branch === selB && p.sem === s).length;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSelS(s)}
+                  className="card card-hover"
+                  style={{ padding: '1.35rem', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
+                    <div style={{ width: 46, height: 46, borderRadius: 12, background: 'var(--navy)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Manrope', sans-serif", fontWeight: 800, fontSize: '1.15rem' }}>
+                      {s}
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--navy)' }}>Semester {s}</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                        {s <= 2 ? 'First Year' : s <= 4 ? 'Second Year' : 'Third Year'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="badge badge-blue">{cnt} papers</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : !selSubject ? (
+        /* Step 3: Select Subject */
+        (() => {
+          const filtered = papers.filter(p => p.branch === selB && p.sem === selS);
+          const grouped = {};
+          filtered.forEach(p => {
+            if (!grouped[p.subject]) grouped[p.subject] = [];
+            grouped[p.subject].push(p);
+          });
+          const subjects = Object.keys(grouped).sort();
+
+          return (
+            <div>
+              <BackBar
+                onBack={() => setSelS(null)}
+                title={`${b.name} — Semester ${selS}`}
+                subtitle={`${subjects.length} subject${subjects.length !== 1 ? 's' : ''} available`}
+              />
+              {subjects.length === 0 ? (
+                <EmptyState
+                  icon={FolderOpen}
+                  title="No subjects uploaded for this semester yet"
+                  description="Try choosing another semester or check K-Scheme Syllabus and Practical Manuals."
+                />
+              ) : (
+                <div className="grid-auto">
+                  {subjects.map(subject => {
+                    const sp = grouped[subject];
+                    const sampleCode = sp.find(x => x.code)?.code;
+                    return (
+                      <button
+                        key={subject}
+                        type="button"
+                        onClick={() => setSelSubject(subject)}
+                        className="card card-hover"
+                        style={{ padding: '1.35rem', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                          <div style={{ width: 42, height: 42, borderRadius: 11, background: 'var(--blue-soft)', color: 'var(--blue)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <FileText size={20} />
+                          </div>
+                          {sampleCode && <span className="badge badge-slate">{sampleCode}</span>}
+                        </div>
+                        <h3 className="clamp-2" style={{ fontSize: '0.975rem', fontWeight: 800, color: 'var(--navy)', lineHeight: 1.4, flex: 1 }}>
+                          {subject}
+                        </h3>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingTop: '0.625rem', borderTop: '1px solid var(--border-soft)' }}>
+                          <span className="badge badge-success">{sp.length} document{sp.length !== 1 ? 's' : ''}</span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8125rem', fontWeight: 700, color: 'var(--blue)' }}>
+                            Open <ArrowRight size={14} />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        /* Step 4: Subject Papers List */
+        (() => {
+          const subjectPapers = papers.filter(p => p.branch === selB && p.sem === selS && p.subject === selSubject);
+          return (
+            <div>
+              <BackBar
+                onBack={() => setSelSubject(null)}
+                title={selSubject}
+                subtitle={`${b.name} · Semester ${selS} · ${subjectPapers.length} document${subjectPapers.length !== 1 ? 's' : ''}`}
+              />
+              {subjectPapers.length === 0 ? (
+                <EmptyState icon={FileText} title="No papers found" />
+              ) : (
+                <div className="grid-auto">
+                  {subjectPapers.map(renderPaperCard)}
+                </div>
+              )}
+            </div>
+          );
+        })()
+      )}
     </div>
   );
 }

@@ -1,190 +1,864 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { MODEL_ANSWER_BRANCHES, SEMS, OFFICIAL_MSBTE_LINKS } from '../constants.js';
+import {
+  ArrowRight,
+  Award,
+  Bell,
+  BookOpen,
+  BranchIcon,
+  ClipboardList,
+  Download,
+  ExternalLink,
+  Eye,
+  FileCheck,
+  FolderOpen,
+  LayoutDashboard,
+  Mail,
+  Search,
+  X,
+} from '../components/Icons.jsx';
+import { formatRelativeDate } from '../utils/activity.js';
 
-export default function HomePage({ papers, nav }) {
-  const [activeStep, setActiveStep] = useState(null);
-  const [ticker, setTicker] = useState(0);
+export default function HomePage({ papers = [], notifications = [], nav, onViewPaper }) {
+  const [heroQuery, setHeroQuery] = useState('');
+  const [activeBranch, setActiveBranch] = useState('CO');
+  const [activePaperTab, setActivePaperTab] = useState('All');
 
-  useEffect(() => {
-    const t = setInterval(() => setTicker(x => { if (x >= 100) { clearInterval(t); return 100; } return x + 2; }), 16);
-    return () => clearInterval(t);
-  }, []);
+  // Popular real quick-search chips pulled from live Firestore papers
+  const quickSearchChips = useMemo(() => {
+    const seen = new Set();
+    const chips = [];
+    for (const p of papers) {
+      const label = p.code || '';
+      if (label && !seen.has(label) && chips.length < 4) {
+        seen.add(label);
+        chips.push({ label, query: label });
+      }
+    }
+    const fallbacks = ['Data', 'Java', 'Math', 'Civil'];
+    for (const fb of fallbacks) {
+      if (chips.length >= 4) break;
+      if (!seen.has(fb)) {
+        seen.add(fb);
+        chips.push({ label: fb, query: fb });
+      }
+    }
+    return chips;
+  }, [papers]);
 
-  const sections = [
-    { key: 'browse', icon: '📂', title: 'Model Answer Papers', color: '#1a4fa0', grad: 'linear-gradient(135deg,#0d3278,#1a4fa0)', bg: '#dbeafe', desc: 'Year-wise model answer papers for all branches with full solutions.', tag: '700+ Papers', count: papers.length },
-    { key: 'manual', icon: '📖', title: 'Practical Manuals', color: '#065f46', grad: 'linear-gradient(135deg,#064e3b,#059669)', bg: '#d1fae5', desc: 'K-Scheme practical manual answers—lab ready and organized by semester.', tag: 'All Subjects' },
-    { key: 'syllabus', icon: '📋', title: 'K-Scheme Syllabus', color: '#5b21b6', grad: 'linear-gradient(135deg,#3b0764,#7c3aed)', bg: '#ede9fe', desc: 'Official syllabus with subject codes, units and course outcomes.', tag: 'Updated 2024' },
-    { key: 'manualpdf', icon: '📥', title: 'Manual PDFs', color: '#92400e', grad: 'linear-gradient(135deg,#78350f,#d97706)', bg: '#fef3c7', desc: 'Downloadable PDFs — study offline anytime, no internet needed.', tag: 'Free Downloads' },
+  const quickMatches = useMemo(() => {
+    const q = heroQuery.trim().toLowerCase();
+    if (!q) return [];
+    return papers
+      .filter(p => `${p.subject || ''} ${p.code || ''} ${p.branch || ''} ${p.year || ''}`.toLowerCase().includes(q))
+      .slice(0, 5);
+  }, [heroQuery, papers]);
+
+  const handleHeroSearchSubmit = (e) => {
+    e.preventDefault();
+    const q = heroQuery.trim();
+    nav('browse', q ? { search: q } : null);
+  };
+
+  const mainResources = [
+    {
+      key: 'browse',
+      icon: FolderOpen,
+      title: 'Model Answer Papers',
+      desc: 'Previous exam answers and question papers organized by branch and semester.',
+      action: 'Browse Papers',
+      meta: papers.length > 0 ? `${papers.length} available` : 'All branches',
+    },
+    {
+      key: 'manual',
+      icon: BookOpen,
+      title: 'Practical Manuals',
+      desc: 'Lab manual answers for K-Scheme subjects, easy to read before practicals.',
+      action: 'Open Manuals',
+      meta: 'K-Scheme',
+    },
+    {
+      key: 'syllabus',
+      icon: ClipboardList,
+      title: 'Syllabus',
+      desc: 'Subject-wise MSBTE syllabus PDFs with course codes for semesters 1 to 6.',
+      action: 'View Syllabus',
+      meta: 'Sem 1–6',
+    },
+    {
+      key: 'manualpdf',
+      icon: Download,
+      title: 'Manual PDFs',
+      desc: 'Download complete subject manual PDFs to study offline on your phone.',
+      action: 'Download PDFs',
+      meta: 'Free PDFs',
+    },
   ];
 
-  const steps = [
-    { n: '01', icon: '🏫', title: 'Pick Your Branch', desc: 'Choose from 7 diploma engineering branches' },
-    { n: '02', icon: '📅', title: 'Select Semester', desc: 'Semesters 1 through 6 — all covered' },
-    { n: '03', icon: '📚', title: 'Find Your Subject', desc: 'Search or browse subjects in your semester' },
-    { n: '04', icon: '⬇️', title: 'View or Download', desc: 'Open online or save the PDF offline' },
-  ];
+  // Live branch semester breakdown for the interactive finder
+  const activeBranchInfo = MODEL_ANSWER_BRANCHES.find(b => b.code === activeBranch) || MODEL_ANSWER_BRANCHES[0];
+  const branchTotal = useMemo(
+    () => papers.filter(p => p.branch === activeBranch).length,
+    [papers, activeBranch]
+  );
 
-  const stats = [
-    { val: '700+', label: 'Papers', icon: '📄' },
-    { val: '7', label: 'Branches', icon: '🏛' },
-    { val: '6', label: 'Semesters', icon: '📅' },
-    { val: '100%', label: 'Free', icon: '🎁' },
-  ];
+  // Live interactive recent papers feed filtered by paper type tab
+  const filteredRecentPapers = useMemo(() => {
+    return papers
+      .filter(p => {
+        if (activePaperTab === 'All') return true;
+        return (p.paperType || 'Model Answer') === activePaperTab;
+      })
+      .slice(0, 5);
+  }, [papers, activePaperTab]);
 
   return (
-    <div style={{ background: '#f0f4fb', minHeight: '100vh', fontFamily: "'Inter',sans-serif" }}>
+    <div>
+      {/* ═══ INTERACTIVE, POLISHED HERO ═══ */}
+      <section
+        style={{
+          background: 'linear-gradient(155deg, #0B192E 0%, #142B4A 55%, #1A3A68 100%)',
+          color: '#FFFFFF',
+          textAlign: 'center',
+          position: 'relative',
+          overflow: 'hidden',
+          borderBottom: '1px solid rgba(255,255,255,0.08)',
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background:
+              'radial-gradient(ellipse 68% 60% at 50% -10%, rgba(6, 182, 212, 0.24) 0%, rgba(37, 99, 235, 0.14) 45%, transparent 75%), radial-gradient(ellipse 50% 45% at 88% 92%, rgba(37, 99, 235, 0.18) 0%, transparent 70%)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.11) 1px, transparent 1px)',
+            backgroundSize: '28px 28px',
+            maskImage: 'radial-gradient(ellipse 75% 75% at 50% 35%, #000 20%, transparent 80%)',
+            WebkitMaskImage: 'radial-gradient(ellipse 75% 75% at 50% 35%, #000 20%, transparent 80%)',
+            pointerEvents: 'none',
+          }}
+        />
 
-      {/* ═══ HERO ═══ */}
-      <div className="hero-section" style={{ background: 'linear-gradient(145deg,#a8d8f0 0%,#c8eafa 15%,#e8f6ff 35%,#f8fdff 55%,#f0eaff 75%,#ffd6b3 100%)', padding: 'clamp(2.5rem,8vw,5rem) var(--pad) clamp(2rem,6vw,4rem)', position: 'relative', overflow: 'hidden' }}>
-        <div className="hero-blob" style={{ position: 'absolute', top: '-15%', left: '-8%', width: 600, height: 600, borderRadius: '50%', background: 'radial-gradient(circle,rgba(56,189,248,.55) 0%,rgba(125,216,248,.28) 40%,transparent 70%)', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', top: '-5%', right: '-5%', width: 440, height: 440, borderRadius: '50%', background: 'radial-gradient(circle,rgba(167,139,250,.35) 0%,rgba(196,181,253,.18) 45%,transparent 70%)', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', bottom: '-10%', right: '-4%', width: 480, height: 480, borderRadius: '50%', background: 'radial-gradient(circle,rgba(253,186,116,.5) 0%,rgba(251,146,60,.22) 45%,transparent 70%)', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', bottom: '5%', left: '5%', width: 260, height: 260, borderRadius: '50%', background: 'radial-gradient(circle,rgba(52,211,153,.15) 0%,transparent 65%)', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', top: '20%', left: '25%', right: '25%', bottom: '20%', background: 'radial-gradient(ellipse,rgba(255,255,255,.7) 0%,transparent 70%)', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(rgba(14,165,233,.04) 1px,transparent 1px)', backgroundSize: '24px 24px', pointerEvents: 'none' }} />
-        <div className="hero-blob" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 80, background: 'linear-gradient(to top,rgba(240,244,251,.6),transparent)', pointerEvents: 'none' }} />
+        <div
+          className="container"
+          style={{
+            paddingTop: 'clamp(3rem, 6.5vw, 4.75rem)',
+            paddingBottom: 'clamp(2.75rem, 6vw, 4.25rem)',
+            position: 'relative',
+            zIndex: 1,
+            maxWidth: 880,
+          }}
+        >
+          {/* Anchored Pill Badge */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              background: 'rgba(255, 255, 255, 0.08)',
+              border: '1px solid rgba(103, 232, 249, 0.3)',
+              backdropFilter: 'blur(8px)',
+              padding: '0.35rem 0.9rem',
+              borderRadius: 9999,
+              marginBottom: '1.25rem',
+            }}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: '#22D3EE',
+                boxShadow: '0 0 0 3px rgba(34, 211, 238, 0.22)',
+                display: 'inline-block',
+              }}
+            />
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                color: '#ECFEFF',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+              }}
+            >
+              MSBTE Diploma Study Portal
+            </span>
+          </div>
 
-        <style>{`
-          @keyframes heroPulse1{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(45px,-30px) scale(1.1)}}
-          @keyframes heroPulse2{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(-35px,28px) scale(1.08)}}
-          @keyframes heroPulse3{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(20px,35px) scale(1.12)}}
-          @keyframes floatDot{0%,100%{opacity:.6;transform:translateY(0) scale(1)}50%{opacity:1;transform:translateY(-6px) scale(1.2)}}
-          @keyframes badgePop{0%{opacity:0;transform:scale(.9) translateY(-8px)}100%{opacity:1;transform:scale(1) translateY(0)}}
-        `}</style>
+          {/* Balanced Two-Line Headline */}
+          <h1
+            style={{
+              fontSize: 'clamp(2rem, 4.8vw, 3.35rem)',
+              fontWeight: 800,
+              lineHeight: 1.1,
+              letterSpacing: '-0.03em',
+              marginBottom: '1rem',
+              color: '#FFFFFF',
+            }}
+          >
+            Your Academic Journey,
+            <br />
+            <span
+              style={{
+                background: 'linear-gradient(90deg, #67E8F9 0%, #22D3EE 55%, #38BDF8 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                backgroundClip: 'text',
+              }}
+            >
+              Simplified.
+            </span>
+          </h1>
 
-        <div style={{ maxWidth: 'var(--max-w)', margin: '0 auto', position: 'relative', zIndex: 1 }}>
-          <div style={{ textAlign: 'center', maxWidth: 700, margin: '0 auto' }}>
-            {/* Badge */}
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '.5rem', background: 'rgba(255,255,255,.75)', border: '1.5px solid rgba(56,189,248,.3)', padding: '.45rem 1.25rem', borderRadius: 9999, marginBottom: '1.75rem', animation: 'badgePop .55s cubic-bezier(.34,1.56,.64,1) both', backdropFilter: 'blur(14px)', boxShadow: '0 2px 20px rgba(56,189,248,.15),0 1px 4px rgba(0,0,0,.04)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'linear-gradient(135deg,#38bdf8,#0ea5e9)', display: 'inline-block', boxShadow: '0 0 0 3px rgba(56,189,248,.2)', animation: 'floatDot 2.5s ease-in-out infinite' }} />
-              <span style={{ fontSize: '.68rem', fontWeight: 800, color: '#0369a1', letterSpacing: '1.8px', textTransform: 'uppercase', fontFamily: "'Space Grotesk',sans-serif" }}>FREE · ALL BRANCHES · K SCHEME 2024</span>
+          <p
+            style={{
+              fontSize: 'clamp(0.98rem, 1.9vw, 1.125rem)',
+              color: 'rgba(226, 232, 240, 0.88)',
+              lineHeight: 1.62,
+              maxWidth: 560,
+              margin: '0 auto 1.75rem',
+            }}
+          >
+            Find model answer papers, practical manuals, syllabus, exam updates, and results — all free and easy to use.
+          </p>
+
+          {/* Instant Search Bar */}
+          <form
+            onSubmit={handleHeroSearchSubmit}
+            style={{
+              position: 'relative',
+              maxWidth: 560,
+              margin: '0 auto 0.85rem',
+              textAlign: 'left',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                background: '#FFFFFF',
+                borderRadius: 14,
+                padding: '0.35rem 0.35rem 0.35rem 0.95rem',
+                boxShadow: '0 16px 40px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255,255,255,0.2)',
+                gap: '0.5rem',
+              }}
+            >
+              <Search size={18} style={{ color: '#64748B', flexShrink: 0 }} />
+              <input
+                type="text"
+                value={heroQuery}
+                onChange={e => setHeroQuery(e.target.value)}
+                placeholder="Search subject or code (e.g. 22317, Java)..."
+                aria-label="Search MSBTE papers"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  color: '#0F172A',
+                  fontSize: '0.95rem',
+                  padding: '0.55rem 0',
+                }}
+              />
+              {heroQuery && (
+                <button
+                  type="button"
+                  onClick={() => setHeroQuery('')}
+                  aria-label="Clear search"
+                  style={{
+                    background: '#F1F5F9',
+                    border: 'none',
+                    color: '#475569',
+                    width: 26,
+                    height: 26,
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              )}
+              <button type="submit" className="btn btn-primary btn-sm" style={{ borderRadius: 10, paddingInline: '1.1rem', flexShrink: 0 }}>
+                Search
+              </button>
             </div>
 
-            {/* Heading */}
-            <h1 style={{ fontSize: 'clamp(2.25rem,6vw,4rem)', fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", color: '#0c1a3a', lineHeight: 1.08, marginBottom: '1.125rem', animation: 'fadeUp .6s ease', letterSpacing: '-1.5px' }}>
-              MSBTE<br />
-              <span style={{ color: '#f97316', letterSpacing: '-1px' }}>Study</span>{' '}
-              <span style={{ color: '#0c1a3a' }}>Portal</span>
-            </h1>
-
-            {/* Subtext */}
-            <p style={{ fontSize: 'clamp(.9rem,2vw,1.075rem)', color: '#475569', lineHeight: 1.75, marginBottom: '2.25rem', animation: 'fadeUp .7s ease', maxWidth: 560, margin: '0 auto 2.25rem' }}>
-              Model answers, practicals, syllabus &amp; manuals — everything MSBTE diploma students need, organized and always free.
-            </p>
-
-            {/* CTA Buttons */}
-            <div className="hero-btns" style={{ display: 'flex', gap: '.625rem', justifyContent: 'center', flexWrap: 'nowrap', marginBottom: '2rem', animation: 'fadeUp .8s ease' }}>
-              <button onClick={() => nav('browse')}
-                style={{ background: 'linear-gradient(135deg,#0d3278,#1a4fa0)', border: 'none', color: '#fff', padding: '.9rem 2rem', borderRadius: 14, fontWeight: 800, cursor: 'pointer', fontSize: '1rem', fontFamily: 'Inter', boxShadow: '0 8px 24px rgba(13,50,120,.35)', transition: 'all .2s', whiteSpace: 'nowrap' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 12px 32px rgba(13,50,120,.45)'; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(13,50,120,.35)'; }}>
-                📂 Browse Papers
-              </button>
-              <button onClick={() => nav('manual')}
-                style={{ background: 'linear-gradient(135deg,#064e3b,#059669)', border: 'none', color: '#fff', padding: '.9rem 2rem', borderRadius: 14, fontWeight: 800, cursor: 'pointer', fontSize: '1rem', fontFamily: 'Inter', boxShadow: '0 8px 24px rgba(6,78,59,.35)', transition: 'all .2s', whiteSpace: 'nowrap' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'none'; }}>
-                📖 View Manuals
-              </button>
-            </div>
-
-            {/* Stats row */}
-            <div className="stats-row" style={{ display: 'flex', gap: '.875rem', justifyContent: 'center', flexWrap: 'wrap', animation: 'fadeUp .9s ease' }}>
-              {stats.map(s => (
-                <div key={s.label} style={{ background: 'rgba(255,255,255,.7)', backdropFilter: 'blur(12px)', border: '1px solid rgba(255,255,255,.8)', borderRadius: 14, padding: '.625rem 1.125rem', display: 'flex', alignItems: 'center', gap: '.5rem', boxShadow: '0 2px 12px rgba(0,0,0,.06)' }}>
-                  <span style={{ fontSize: '1.1rem' }}>{s.icon}</span>
-                  <div>
-                    <div style={{ fontWeight: 900, fontSize: '.9375rem', color: '#0c1a3a', fontFamily: "'Space Grotesk',sans-serif", lineHeight: 1 }}>{s.val}</div>
-                    <div style={{ fontSize: '.6rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.5px' }}>{s.label}</div>
+            {heroQuery.trim() && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 0.5rem)',
+                  left: 0,
+                  right: 0,
+                  background: '#FFFFFF',
+                  border: '1px solid var(--border)',
+                  borderRadius: 14,
+                  boxShadow: 'var(--sh-xl)',
+                  overflow: 'hidden',
+                  zIndex: 50,
+                }}
+              >
+                {quickMatches.length === 0 ? (
+                  <div style={{ padding: '0.9rem 1rem', fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
+                    No direct matches. Press <strong>Search</strong> to check all filters.
                   </div>
+                ) : (
+                  quickMatches.map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setHeroQuery('');
+                        onViewPaper(p);
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.75rem',
+                        padding: '0.75rem 1rem',
+                        border: 'none',
+                        borderBottom: '1px solid var(--border-soft)',
+                        background: '#FFFFFF',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={e => e.currentTarget.style.background = 'var(--blue-soft)'}
+                      onMouseLeave={e => e.currentTarget.style.background = '#FFFFFF'}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--navy)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {p.subject}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          {[p.branch, p.sem ? `Sem ${p.sem}` : null, p.code, p.year].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                      <span className="badge badge-blue" style={{ flexShrink: 0 }}>Open PDF</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </form>
+
+          {/* Interactive Popular Code Chips */}
+          {quickSearchChips.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexWrap: 'wrap',
+                gap: '0.45rem',
+                marginBottom: '1.65rem',
+                fontSize: '0.78rem',
+                color: 'rgba(203, 213, 225, 0.85)',
+              }}
+            >
+              <span>Quick search:</span>
+              {quickSearchChips.map(chip => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setHeroQuery(chip.query)}
+                  style={{
+                    background: 'rgba(255,255,255,0.09)',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                    color: '#E2E8F0',
+                    padding: '0.22rem 0.65rem',
+                    borderRadius: 9999,
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                  }}
+                  onMouseEnter={e => {
+                    e.currentTarget.style.background = 'rgba(255,255,255,0.18)';
+                    e.currentTarget.style.borderColor = 'rgba(103, 232, 249, 0.5)';
+                  }}
+                  onMouseLeave={e => {
+                    e.currentTarget.style.background = 'rgba(255,255,255,0.09)';
+                    e.currentTarget.style.borderColor = 'rgba(255,255,255,0.18)';
+                  }}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* CTA Buttons */}
+          <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.5rem' }}>
+            <button
+              type="button"
+              onClick={() => nav('browse')}
+              className="btn btn-cyan btn-lg"
+              style={{ boxShadow: '0 10px 26px rgba(6, 182, 212, 0.28)' }}
+            >
+              <span>Browse Papers</span>
+              <ArrowRight size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => nav('notifications')}
+              className="btn btn-lg"
+              style={{
+                background: 'rgba(255,255,255,0.08)',
+                border: '1px solid rgba(255,255,255,0.3)',
+                backdropFilter: 'blur(8px)',
+                color: '#FFFFFF',
+              }}
+            >
+              <Bell size={17} />
+              <span>Latest Notifications</span>
+            </button>
+          </div>
+
+          {/* Live Portal Trust Line */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem 1.15rem',
+              fontSize: '0.82rem',
+              color: 'rgba(203, 213, 225, 0.88)',
+            }}
+          >
+            {papers.length > 0 && <span>{papers.length} Indexed Papers</span>}
+            {papers.length > 0 && <span style={{ opacity: 0.4 }}>•</span>}
+            <span>{MODEL_ANSWER_BRANCHES.length} Diploma Branches</span>
+            <span style={{ opacity: 0.4 }}>•</span>
+            <span>Semesters 1–6</span>
+            <span style={{ opacity: 0.4 }}>•</span>
+            <span>100% Free</span>
+          </div>
+        </div>
+      </section>
+
+      {/* ═══ MAIN STUDY RESOURCES (4 CLEAR CARDS) ═══ */}
+      <section className="container" style={{ paddingTop: 'clamp(2.5rem, 5vw, 3.75rem)' }}>
+        <div style={{ textAlign: 'center', maxWidth: 560, margin: '0 auto 2rem' }}>
+          <h2 className="section-title">What are you looking for?</h2>
+          <p className="section-sub">Choose a section below to start studying right away.</p>
+        </div>
+
+        <div className="grid-4">
+          {mainResources.map(item => {
+            const IconComp = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => nav(item.key)}
+                className="card card-hover"
+                style={{
+                  padding: '1.5rem',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.875rem',
+                  width: '100%',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                  <div
+                    style={{
+                      width: 46,
+                      height: 46,
+                      borderRadius: 12,
+                      background: 'var(--blue-soft)',
+                      color: 'var(--blue)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <IconComp size={22} />
+                  </div>
+                  <span className="badge badge-slate">{item.meta}</span>
                 </div>
+
+                <div style={{ flex: 1 }}>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--navy)', marginBottom: '0.35rem' }}>
+                    {item.title}
+                  </h3>
+                  <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                    {item.desc}
+                  </p>
+                </div>
+
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.85rem',
+                    fontWeight: 700,
+                    color: 'var(--blue)',
+                    paddingTop: '0.5rem',
+                    borderTop: '1px solid var(--border-soft)',
+                    width: '100%',
+                  }}
+                >
+                  <span>{item.action}</span>
+                  <ArrowRight size={15} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Quiet Shortcut Row */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'center',
+            flexWrap: 'wrap',
+            gap: '0.625rem',
+            marginTop: '1.5rem',
+          }}
+        >
+          <button type="button" onClick={() => nav('examination')} className="btn btn-outline btn-sm">
+            <FileCheck size={15} /> Exam Hub
+          </button>
+          <button type="button" onClick={() => nav('results')} className="btn btn-outline btn-sm">
+            <Award size={15} /> Results Guide
+          </button>
+          <button type="button" onClick={() => nav('dashboard')} className="btn btn-outline btn-sm">
+            <LayoutDashboard size={15} /> My Dashboard
+          </button>
+          <button type="button" onClick={() => nav('services')} className="btn btn-ghost btn-sm">
+            All Services <ArrowRight size={14} />
+          </button>
+        </div>
+      </section>
+
+      {/* ═══ INTERACTIVE BRANCH & SEMESTER FINDER ═══ */}
+      <section className="container" style={{ paddingTop: 'clamp(2.5rem, 5vw, 3.5rem)' }}>
+        <div className="card card-padded">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              marginBottom: '1.125rem',
+            }}
+          >
+            <div>
+              <h2 style={{ fontSize: '1.22rem', fontWeight: 800, color: 'var(--navy)' }}>
+                Quick Branch &amp; Semester Finder
+              </h2>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Tap your branch to see available papers by semester.
+              </p>
+            </div>
+            <span className="badge badge-blue">
+              {activeBranchInfo?.code} · {branchTotal} {branchTotal === 1 ? 'paper' : 'papers'}
+            </span>
+          </div>
+
+          {/* Interactive Branch Tabs */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1.25rem' }}>
+            {MODEL_ANSWER_BRANCHES.map(br => {
+              const isSelected = activeBranch === br.code;
+              return (
+                <button
+                  key={br.code}
+                  type="button"
+                  onClick={() => setActiveBranch(br.code)}
+                  className={`btn btn-sm ${isSelected ? 'btn-navy' : 'btn-outline'}`}
+                  aria-pressed={isSelected}
+                >
+                  <BranchIcon name={br.iconName} size={15} />
+                  <span>{br.short || br.code}</span>
+                  <span style={{ opacity: 0.72, fontSize: '0.72rem' }}>({br.code})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Semester Grid for Selected Branch */}
+          <div className="grid-semesters" style={{ marginBottom: '1.125rem' }}>
+            {SEMS.map(sem => {
+              const cnt = papers.filter(p => p.branch === activeBranch && Number(p.sem) === sem).length;
+              return (
+                <button
+                  key={sem}
+                  type="button"
+                  onClick={() => nav('browse', { branch: activeBranch, sem })}
+                  className="card-hover"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    padding: '0.9rem 1rem',
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--navy)' }}>
+                      Semester {sem}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: 1 }}>
+                      {cnt} {cnt === 1 ? 'paper' : 'papers'} ready
+                    </div>
+                  </div>
+                  <ArrowRight size={15} style={{ color: 'var(--blue)', flexShrink: 0 }} />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Direct Branch Actions */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              paddingTop: '1rem',
+              borderTop: '1px solid var(--border-soft)',
+            }}
+          >
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+              Viewing <strong style={{ color: 'var(--navy)' }}>{activeBranchInfo?.name}</strong>
+            </span>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => nav('browse', { branch: activeBranch })} className="btn btn-primary btn-sm">
+                <FolderOpen size={14} /> All {activeBranch} Papers
+              </button>
+              <button type="button" onClick={() => nav('syllabus', { branch: activeBranch })} className="btn btn-outline btn-sm">
+                <ClipboardList size={14} /> {activeBranch} Syllabus
+              </button>
+              <button type="button" onClick={() => nav('manual', { branch: activeBranch })} className="btn btn-outline btn-sm">
+                <BookOpen size={14} /> Manuals
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ═══ LIVE RECENT PAPERS WITH INTERACTIVE TABS ═══ */}
+      {papers.length > 0 && (
+        <section className="container" style={{ paddingTop: 'clamp(2.5rem, 5vw, 3.5rem)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.875rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <div>
+              <h2 style={{ fontSize: '1.22rem', fontWeight: 800, color: 'var(--navy)' }}>Recently Added Papers</h2>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Filter by type and open any PDF immediately.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {['All', 'Model Answer', 'Question Paper', 'Solving Paper'].map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActivePaperTab(tab)}
+                  className={`btn btn-sm ${activePaperTab === tab ? 'btn-primary' : 'btn-outline'}`}
+                >
+                  {tab}
+                </button>
               ))}
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* ═══ SECTIONS GRID ═══ */}
-      <div style={{ padding: 'clamp(2rem,5vw,3.5rem) var(--pad)', maxWidth: 'var(--max-w)', margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-          <p style={{ fontWeight: 800, fontSize: '.75rem', color: '#1a4fa0', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '.5rem' }}>Study Resources</p>
-          <h2 style={{ fontSize: 'clamp(1.5rem,3.5vw,2.25rem)', fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", color: '#0f172a' }}>Everything You Need</h2>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '1.25rem' }} className="sections-grid">
-          {sections.map((sec, i) => (
-            <div key={sec.key} onClick={() => nav(sec.key)}
-              style={{ background: '#fff', borderRadius: 22, padding: '1.75rem', border: '2px solid #dbeafe', cursor: 'pointer', transition: 'all .25s', animation: `fadeUp ${.3 + i * .08}s ease both`, position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = sec.color; e.currentTarget.style.transform = 'translateY(-6px)'; e.currentTarget.style.boxShadow = `0 20px 48px ${sec.color}22`; const btn = e.currentTarget.querySelector('.view-btn'); if(btn){ btn.style.background = sec.bg; btn.style.borderColor = sec.color; } }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = '#dbeafe'; e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none'; const btn = e.currentTarget.querySelector('.view-btn'); if(btn){ btn.style.background = '#f0f4ff'; btn.style.borderColor = '#dbeafe'; } }}>
-              <div style={{ width: 56, height: 56, borderRadius: 16, background: sec.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.75rem', marginBottom: '1rem' }}>{sec.icon}</div>
-              <h3 style={{ fontWeight: 800, fontSize: '1.0625rem', fontFamily: "'Space Grotesk',sans-serif", color: '#0f172a', marginBottom: '.5rem' }}>{sec.title}</h3>
-              <p style={{ color: '#64748b', fontSize: '.875rem', lineHeight: 1.65, flex: 1 }}>{sec.desc}</p>
-              <div style={{ marginTop: '1.25rem' }}>
-                <span className="view-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: '.35rem', background: '#f0f4ff', color: '#1a4fa0', fontSize: '.8rem', fontWeight: 700, padding: '.45rem 1.1rem', borderRadius: 9999, border: '1.5px solid #dbeafe', transition: 'all .2s', fontFamily: 'Inter' }}>
-                  View →
-                </span>
+          <div className="card" style={{ overflow: 'hidden' }}>
+            {filteredRecentPapers.length === 0 ? (
+              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                No {activePaperTab}s uploaded yet. Try another category.
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
+            ) : (
+              filteredRecentPapers.map((p, idx) => (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    padding: '1rem 1.25rem',
+                    borderBottom: idx < filteredRecentPapers.length - 1 ? '1px solid var(--border-soft)' : 'none',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
+                      <span className="badge badge-blue">{p.paperType || 'Model Answer'}</span>
+                      <span className="badge badge-slate">{p.branch} · Sem {p.sem}</span>
+                      {p.code && (
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
+                          {p.code}
+                        </span>
+                      )}
+                      {p.year && (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          {p.season ? `${p.season} ` : ''}{p.year}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--navy)' }}>
+                      {p.subject}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onViewPaper(p)}
+                    className="btn btn-primary btn-sm"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Eye size={14} /> Open PDF
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
 
-      {/* ═══ HOW IT WORKS ═══ */}
-      <div style={{ background: '#fff', padding: 'clamp(2.5rem,6vw,4rem) var(--pad)' }}>
-        <div style={{ maxWidth: 'var(--max-w)', margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-            <p style={{ fontWeight: 800, fontSize: '.75rem', color: '#f97316', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '.5rem' }}>Simple Steps</p>
-            <h2 style={{ fontSize: 'clamp(1.5rem,3.5vw,2.25rem)', fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", color: '#0f172a' }}>How It Works</h2>
-          </div>
-          <div style={{ position: 'relative' }} className="steps-grid-wrap">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '1.25rem' }} className="steps-grid">
-            {steps.map((step, i) => (
-              <div key={i} style={{ position: 'relative' }}>
-                {/* Arrow connector between steps (desktop only) */}
-                {i < steps.length - 1 && (
-                  <div className="step-arrow" style={{ position: 'absolute', right: '-0.75rem', top: '50%', transform: 'translateY(-50%)', zIndex: 2, color: '#cbd5e1', fontSize: '1.25rem', fontWeight: 900, pointerEvents: 'none' }}>→</div>
-                )}
-              <div onClick={() => setActiveStep(activeStep === i ? null : i)}
-                style={{ background: activeStep === i ? 'linear-gradient(135deg,#0d3278,#1a4fa0)' : '#f8fafc', borderRadius: 20, padding: '1.5rem', border: `2px solid ${activeStep === i ? '#1a4fa0' : '#e8f0fe'}`, cursor: 'pointer', transition: 'all .2s', height: '100%' }}>
-                <div style={{ width: 40, height: 40, borderRadius: 12, background: activeStep === i ? 'rgba(255,255,255,.2)' : '#dbeafe', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem', marginBottom: '.875rem' }}>{step.icon}</div>
-                <div style={{ fontSize: '.65rem', fontWeight: 800, color: activeStep === i ? 'rgba(255,255,255,.5)' : '#94a3b8', letterSpacing: '1px', marginBottom: '.25rem' }}>STEP {step.n}</div>
-                <h3 style={{ fontWeight: 800, fontSize: '.9375rem', fontFamily: "'Space Grotesk',sans-serif", color: activeStep === i ? '#fff' : '#0f172a', marginBottom: '.375rem' }}>{step.title}</h3>
-                <p style={{ color: activeStep === i ? 'rgba(255,255,255,.7)' : '#64748b', fontSize: '.8125rem', lineHeight: 1.6 }}>{step.desc}</p>
-                {activeStep === i && <div style={{ marginTop: '.75rem', color: '#fb923c', fontWeight: 800, fontSize: '.875rem' }}>✓ Done!</div>}
-              </div>
-              </div>
-            ))}
-          </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ═══ CTA BANNER ═══ */}
-      <div style={{ padding: '0 var(--pad) clamp(2.5rem,5vw,4rem)', maxWidth: 'var(--max-w)', margin: '0 auto' }}>
-        <div style={{ background: 'linear-gradient(135deg,#ea580c,#f97316,#fb923c)', borderRadius: 24, padding: 'clamp(2rem,5vw,3rem) clamp(1.5rem,4vw,2.5rem)', textAlign: 'center', position: 'relative', overflow: 'hidden', boxShadow: '0 16px 48px rgba(249,115,22,.3)' }}>
-          <div style={{ position: 'absolute', top: -40, right: -40, width: 200, height: 200, borderRadius: '50%', background: 'rgba(255,255,255,.08)', pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', bottom: -30, left: -30, width: 150, height: 150, borderRadius: '50%', background: 'rgba(255,255,255,.06)', pointerEvents: 'none' }} />
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            <div style={{ fontSize: '2.5rem', marginBottom: '.875rem' }}>🎓</div>
-            <h2 style={{ fontSize: 'clamp(1.375rem,3.5vw,2rem)', fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", color: '#fff', marginBottom: '.75rem', lineHeight: 1.2 }}>Start Studying — No Signup Needed</h2>
-            <p style={{ color: 'rgba(255,255,255,.85)', fontSize: 'clamp(.875rem,2vw,.9375rem)', lineHeight: 1.7, maxWidth: 480, margin: '0 auto 2rem' }}>Join thousands of MSBTE diploma students who use this portal to ace their exams. Open and free, forever.</p>
-            <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button onClick={() => nav('manualpdf')}
-                style={{ background: 'linear-gradient(135deg,#7c3aed,#6d28d9)', border: 'none', color: '#fff', padding: '.875rem 2rem', borderRadius: 12, fontWeight: 700, cursor: 'pointer', fontSize: '1rem', fontFamily: 'Inter', transition: 'all .2s' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'none'; }}>
-                📥 Manual PDFs
-              </button>
-              <button onClick={() => nav('syllabus')}
-                style={{ background: 'linear-gradient(135deg,#dc2626,#b91c1c)', border: 'none', color: '#fff', padding: '.875rem 2rem', borderRadius: 12, fontWeight: 700, cursor: 'pointer', fontSize: '1rem', fontFamily: 'Inter', transition: 'all .2s' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'none'; }}>
-                📋 View Syllabus
+      {/* ═══ NOTICES (if published) + OFFICIAL LINKS & HELP ═══ */}
+      <section
+        className="container"
+        style={{ paddingTop: 'clamp(2.5rem, 5vw, 3.5rem)', paddingBottom: 'clamp(2.5rem, 5vw, 3.5rem)' }}
+      >
+        {notifications.length > 0 && (
+          <div className="card card-padded" style={{ marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.875rem' }}>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--navy)' }}>Latest Notices</h2>
+              <button type="button" onClick={() => nav('notifications')} className="btn btn-ghost btn-sm">
+                See all <ArrowRight size={14} />
               </button>
             </div>
+            <div className="grid-2">
+              {notifications.slice(0, 2).map(n => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => nav('notifications')}
+                  className="card-hover"
+                  style={{
+                    padding: '0.95rem 1rem',
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    background: n.important ? 'var(--warning-bg)' : 'var(--bg)',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.25rem' }}>
+                    <span className={`badge ${n.important ? 'badge-warning' : 'badge-cyan'}`}>
+                      {n.important ? 'Important' : (n.category || 'Notice')}
+                    </span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                      {formatRelativeDate(n.ts)}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)' }}>{n.title}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="grid-2">
+          <div className="card card-padded" style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--navy)' }}>Official MSBTE Links</h2>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                For official results, timetables, and exam forms.
+              </p>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {OFFICIAL_MSBTE_LINKS.map(link => (
+                <a
+                  key={link.url}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    padding: '0.78rem 1rem',
+                    borderRadius: 10,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    color: 'var(--navy)',
+                  }}
+                >
+                  <span>{link.title}</span>
+                  <ExternalLink size={15} style={{ color: 'var(--blue)', flexShrink: 0 }} />
+                </a>
+              ))}
+            </div>
+          </div>
+
+          <div
+            className="card card-padded"
+            style={{
+              background: 'var(--blue-soft)',
+              borderColor: 'var(--blue-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: '1rem',
+            }}
+          >
+            <div>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--navy)' }}>
+                Can’t find a paper or manual?
+              </h2>
+              <p style={{ fontSize: '0.88rem', color: 'var(--text-strong-muted)', marginTop: '0.35rem', lineHeight: 1.6 }}>
+                Send us your branch, semester, and subject code. We’ll help you locate it or add it to the portal.
+              </p>
+            </div>
+            <div>
+              <button type="button" onClick={() => nav('contact')} className="btn btn-primary">
+                <Mail size={16} /> Contact Support
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-
+      </section>
     </div>
   );
 }

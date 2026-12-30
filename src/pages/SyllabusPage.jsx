@@ -1,37 +1,42 @@
 import { useState, useEffect } from 'react';
-import { SYLLABUS_BRANCHES, SEMS } from '../constants.js';
+import { SYLLABUS_BRANCHES, SEMS, dlUrlFn } from '../constants.js';
 import { fbLoadSyl, fbAddSyl, fbDelSyl, fbUpdateSyl } from '../firebase.js';
 import { toast } from '../toast.jsx';
+import { recordActivity } from '../utils/activity.js';
+import PdfModal from '../components/PdfModal.jsx';
+import { PageHeader, CardSkeleton, EmptyState, ConfirmModal } from '../components/UI.jsx';
+import { BranchIcon, ClipboardList, Download, Eye, Pencil, Plus, Search, Trash2, X } from '../components/Icons.jsx';
 
-export default function SyllabusPage({ isAdmin }) {
-  const [selB, setSelB] = useState(null);
+export default function SyllabusPage({ isAdmin, initialBranch = null }) {
+  const [selB, setSelB] = useState(initialBranch);
   const [searchQ, setSearchQ] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState('');
   const [allData, setAllData] = useState({});
   const [loadingAll, setLoadingAll] = useState(false);
-  const [selSubject, setSelSubject] = useState(null);
+  const [pdfView, setPdfView] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [addSem, setAddSem] = useState(1);
   const [af, setAf] = useState({ subjectName: '', subjectCode: '', scheme: 'K', pdfUrl: '', dlUrl: '' });
   const [aBusy, setABusy] = useState(false);
+  const [confirmDelItem, setConfirmDelItem] = useState(null);
+
   const b = selB ? SYLLABUS_BRANCHES.find(x => x.code === selB) : null;
 
-  const embed = url => {
-    if (!url) return '';
-    const m = url.match(/\/d\/([a-zA-Z0-9_-]{10,})/) || url.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
-    if (m) return `https://drive.google.com/file/d/${m[1]}/preview`;
-    return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`;
-  };
-
   useEffect(() => {
-    if (!selB) { setAllData({}); return; }
+    if (!selB) {
+      setAllData({});
+      return;
+    }
     setLoadingAll(true);
-    Promise.all(SEMS.map(s => fbLoadSyl(selB, s).then(list => ({ s, list })))).then(results => {
-      const d = {};
-      results.forEach(({ s, list }) => d[s] = list);
-      setAllData(d);
-      setLoadingAll(false);
-    });
+    Promise.all(SEMS.map(s => fbLoadSyl(selB, s).then(list => ({ s, list }))))
+      .then(results => {
+        const d = {};
+        results.forEach(({ s, list }) => { d[s] = list; });
+        setAllData(d);
+      })
+      .catch(err => toast(err?.message || 'Failed to load syllabus', 'e'))
+      .finally(() => setLoadingAll(false));
   }, [selB]);
 
   const reloadSem = async (s) => {
@@ -39,190 +44,361 @@ export default function SyllabusPage({ isAdmin }) {
     setAllData(p => ({ ...p, [s]: list }));
   };
 
-  const openAdd = (sem) => { setAf({ subjectName: '', subjectCode: '', scheme: 'K', pdfUrl: '', dlUrl: '' }); setAddSem(sem); setEditItem(null); setShowAdd(true); };
-  const openEdit = (item) => { setAf({ subjectName: item.subjectName || '', subjectCode: item.subjectCode || '', scheme: item.scheme || 'K', pdfUrl: item.pdfUrl || '', dlUrl: item.dlUrl || '' }); setEditItem(item); setAddSem(item.sem); setShowAdd(true); };
+  const openAdd = (sem) => {
+    setAf({ subjectName: '', subjectCode: '', scheme: 'K', pdfUrl: '', dlUrl: '' });
+    setAddSem(sem);
+    setEditItem(null);
+    setShowAdd(true);
+  };
+
+  const openEdit = (item) => {
+    setAf({
+      subjectName: item.subjectName || '',
+      subjectCode: item.subjectCode || '',
+      scheme: item.scheme || 'K',
+      pdfUrl: item.pdfUrl || '',
+      dlUrl: item.dlUrl || '',
+    });
+    setEditItem(item);
+    setAddSem(item.sem);
+    setShowAdd(true);
+  };
 
   const saveSubject = async () => {
-    if (!af.subjectName || !af.subjectCode) { toast('Name and code required', 'e'); return; }
+    if (!af.subjectName.trim() || !af.subjectCode.trim()) {
+      toast('Subject name and code are required', 'e');
+      return;
+    }
     setABusy(true);
     try {
       if (editItem) {
         await fbUpdateSyl(editItem.id, { ...af, branch: selB, sem: editItem.sem });
         await reloadSem(editItem.sem);
-        if (selSubject && selSubject.id === editItem.id) setSelSubject({ ...selSubject, ...af });
-        toast('Updated!', 's');
+        toast('Syllabus updated', 's');
       } else {
         await fbAddSyl({ ...af, branch: selB, sem: addSem });
         await reloadSem(addSem);
-        toast('Added!', 's');
+        toast('Syllabus added', 's');
       }
-      setShowAdd(false); setEditItem(null);
-    } catch (e) { toast(e.message, 'e'); }
-    setABusy(false);
+      setShowAdd(false);
+      setEditItem(null);
+    } catch (e) {
+      toast(e.message, 'e');
+    } finally {
+      setABusy(false);
+    }
   };
 
   const delSubject = async (item) => {
-    if (!window.confirm('Delete?')) return;
-    await fbDelSyl(item.id);
-    await reloadSem(item.sem);
-    if (selSubject && selSubject.id === item.id) setSelSubject(null);
-    toast('Deleted', 'i');
+    try {
+      await fbDelSyl(item.id);
+      await reloadSem(item.sem);
+      toast('Syllabus entry deleted', 'i');
+    } catch (e) {
+      toast(e.message, 'e');
+    } finally {
+      setConfirmDelItem(null);
+    }
   };
+
+  const openSyllabusPdf = (item, s) => {
+    setPdfView({
+      title: `${item.subjectName} (${item.subjectCode})`,
+      pdfUrl: item.pdfUrl,
+      dlUrl: item.dlUrl,
+      branch: selB,
+      sem: s,
+      code: item.subjectCode,
+    });
+    recordActivity({
+      key: `syl_${item.id}`,
+      type: 'Syllabus',
+      title: item.subjectName,
+      subtitle: `${selB} · Sem ${s} · ${item.subjectCode}`,
+      branch: selB,
+      sem: s,
+      route: 'syllabus',
+    });
+  };
+
+  const filteredBranches = SYLLABUS_BRANCHES.filter(br =>
+    br.name.toLowerCase().includes(searchQ.toLowerCase()) ||
+    br.code.toLowerCase().includes(searchQ.toLowerCase())
+  );
 
   return (
     <div className="page-wrap-sm">
+      {pdfView && <PdfModal paper={pdfView} onClose={() => setPdfView(null)} />}
+
+      <ConfirmModal
+        open={!!confirmDelItem}
+        title="Delete Syllabus Entry?"
+        message={`Remove ${confirmDelItem?.subjectName || 'this subject'} from Semester ${confirmDelItem?.sem}?`}
+        confirmLabel="Delete"
+        onCancel={() => setConfirmDelItem(null)}
+        onConfirm={() => delSubject(confirmDelItem)}
+      />
+
       {showAdd && (
-        <div className="overlay" onClick={() => setShowAdd(false)}>
+        <div className="overlay" onClick={() => setShowAdd(false)} role="dialog" aria-modal="true">
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-hd">
-              <div><div style={{ color: '#fff', fontWeight: 800, fontSize: '1rem', fontFamily: "'Space Grotesk',sans-serif" }}>{editItem ? '✏️ Edit Subject' : '➕ Add Subject'}</div><div style={{ color: 'rgba(255,255,255,.6)', fontSize: '.75rem', marginTop: 2 }}>{b && b.icon} {b && b.name} · Semester {addSem}</div></div>
-              <button onClick={() => setShowAdd(false)} style={{ background: 'rgba(255,255,255,.15)', border: 'none', color: '#fff', width: 34, height: 34, borderRadius: '50%', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '1rem' }}>{editItem ? 'Edit Syllabus Subject' : 'Add Syllabus Subject'}</div>
+                <div style={{ opacity: 0.72, fontSize: '0.75rem', marginTop: 2 }}>{b?.name} · Semester {addSem}</div>
+              </div>
+              <button type="button" onClick={() => setShowAdd(false)} aria-label="Close modal" style={{ background: 'rgba(255,255,255,0.14)', border: 'none', color: '#fff', width: 32, height: 32, borderRadius: 8, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={17} />
+              </button>
             </div>
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div><label className="form-label">Subject Name *</label><input className="form-input" value={af.subjectName} onChange={e => setAf({ ...af, subjectName: e.target.value })} placeholder="e.g. Data Structures Using C" /></div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div><label className="form-label">Subject Code *</label><input className="form-input" value={af.subjectCode} onChange={e => setAf({ ...af, subjectCode: e.target.value })} placeholder="e.g. 22317" /></div>
-                <div><label className="form-label">Scheme</label><select className="form-select" value={af.scheme} onChange={e => setAf({ ...af, scheme: e.target.value })}>{['K', 'I', 'J', 'G'].map(o => <option key={o}>{o}</option>)}</select></div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+              <div>
+                <label className="form-label">Subject Name <span className="req">*</span></label>
+                <input className="form-input" value={af.subjectName} onChange={e => setAf({ ...af, subjectName: e.target.value })} placeholder="e.g. Data Structures Using C" />
               </div>
-              <div style={{ background: '#f0f7ff', border: '2px solid #bfdbfe', borderRadius: 12, padding: '1rem' }}>
-                <label className="form-label" style={{ color: '#0d3278' }}>📄 View PDF URL</label>
-                <input className="form-input" value={af.pdfUrl} onChange={e => setAf({ ...af, pdfUrl: e.target.value })} placeholder="https://drive.google.com/file/d/xxx/view" />
+              <div className="grid-2" style={{ gap: '0.875rem' }}>
+                <div>
+                  <label className="form-label">Subject Code <span className="req">*</span></label>
+                  <input className="form-input" value={af.subjectCode} onChange={e => setAf({ ...af, subjectCode: e.target.value })} placeholder="e.g. 22317" />
+                </div>
+                <div>
+                  <label className="form-label">Scheme</label>
+                  <select className="form-select" value={af.scheme} onChange={e => setAf({ ...af, scheme: e.target.value })}>
+                    {['K', 'I', 'J', 'G'].map(o => <option key={o}>{o}</option>)}
+                  </select>
+                </div>
               </div>
-              <div style={{ background: '#fff7ed', border: '2px solid #fed7aa', borderRadius: 12, padding: '1rem' }}>
-                <label className="form-label" style={{ color: '#92400e' }}>⬇ Download PDF URL</label>
-                <input className="form-input" value={af.dlUrl} onChange={e => setAf({ ...af, dlUrl: e.target.value })} placeholder="https://drive.google.com/uc?export=download&id=xxx" />
+              <div>
+                <label className="form-label">View PDF URL</label>
+                <input className="form-input" value={af.pdfUrl} onChange={e => setAf({ ...af, pdfUrl: e.target.value })} placeholder="https://drive.google.com/file/d/..." />
+              </div>
+              <div>
+                <label className="form-label">Download PDF URL (optional)</label>
+                <input className="form-input" value={af.dlUrl} onChange={e => setAf({ ...af, dlUrl: e.target.value })} placeholder="https://drive.google.com/uc?export=download&id=..." />
               </div>
             </div>
             <div className="modal-ft">
-              <button onClick={saveSubject} disabled={aBusy} style={{ flex: 1, background: 'linear-gradient(135deg,#0d3278,#1a4fa0)', color: '#fff', border: 'none', padding: '.875rem', borderRadius: 11, fontWeight: 800, cursor: 'pointer', fontFamily: 'Inter', fontSize: '1rem', opacity: aBusy ? .6 : 1 }}>{aBusy ? 'Saving...' : editItem ? 'Save Changes' : 'Add Subject'}</button>
-              <button onClick={() => setShowAdd(false)} style={{ background: 'var(--g100)', color: 'var(--g700)', border: 'none', padding: '.875rem 1.5rem', borderRadius: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'Inter' }}>Cancel</button>
+              <button type="button" onClick={() => setShowAdd(false)} className="btn btn-outline">Cancel</button>
+              <button type="button" onClick={saveSubject} disabled={aBusy} className="btn btn-primary" style={{ flex: 1 }}>
+                {aBusy ? 'Saving...' : editItem ? 'Save Changes' : 'Add Subject'}
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {selSubject && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 99999, background: '#0f172a', display: 'flex', flexDirection: 'column', overflowY: 'hidden' }}>
-          <div style={{ background: 'linear-gradient(100deg,#0d3278,#1a4fa0)', padding: '.75rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.75rem', flexWrap: 'wrap', flexShrink: 0, boxShadow: '0 4px 20px rgba(0,0,0,.4)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '.75rem', minWidth: 0, flex: 1 }}>
-              <button onClick={() => setSelSubject(null)} style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.4)', color: '#fff', padding: '.45rem 1rem', borderRadius: 9, fontWeight: 800, cursor: 'pointer', fontFamily: 'Inter', fontSize: '.85rem', whiteSpace: 'nowrap', flexShrink: 0 }}>← Back</button>
-              <div style={{ minWidth: 0 }}>
-                <p style={{ color: '#fff', fontWeight: 800, fontSize: '1rem', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selSubject.subjectName}</p>
-                <p style={{ color: 'rgba(255,255,255,.55)', fontSize: '.72rem', marginTop: 1 }}>{b && b.icon} {b && b.name} · Sem {selSubject.sem} · {selSubject.subjectCode}</p>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: '.375rem', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {isAdmin && <button onClick={() => openEdit(selSubject)} style={{ background: '#fef3c7', color: '#92400e', border: 'none', padding: '.4rem .75rem', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontSize: '.75rem', fontFamily: 'Inter' }}>✏️</button>}
-              {(selSubject.dlUrl || selSubject.pdfUrl) && <a href={selSubject.dlUrl || selSubject.pdfUrl} target="_blank" rel="noreferrer" style={{ background: 'linear-gradient(135deg,#f97316,#ea580c)', color: '#fff', padding: '.4rem .75rem', borderRadius: 8, fontWeight: 700, fontSize: '.75rem', textDecoration: 'none', whiteSpace: 'nowrap' }}>⬇</a>}
-              <a href={selSubject.pdfUrl} target="_blank" rel="noreferrer" style={{ background: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.3)', color: '#fff', padding: '.4rem .75rem', borderRadius: 8, fontWeight: 700, fontSize: '.75rem', textDecoration: 'none', whiteSpace: 'nowrap' }}>↗ Open</a>
-            </div>
-          </div>
-          {selSubject.pdfUrl
-            ? <iframe key={selSubject.id + '_v'} src={embed(selSubject.pdfUrl)} style={{ flex: 1, width: '100%', border: 'none', display: 'block', background: '#1e293b' }} title={selSubject.subjectName} allowFullScreen loading="lazy" />
-            : <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: '.875rem' }}>
-              <p style={{ fontSize: '3rem' }}>📄</p>
-              <p style={{ fontWeight: 700, fontSize: '1.125rem' }}>No PDF uploaded yet</p>
-              <p style={{ opacity: .5, fontSize: '.875rem' }}>{isAdmin ? 'Use ✏️ Edit to add a PDF URL.' : 'Check back later.'}</p>
-              <button onClick={() => setSelSubject(null)} style={{ marginTop: '.5rem', background: 'rgba(255,255,255,.15)', border: '1px solid rgba(255,255,255,.3)', color: '#fff', padding: '.625rem 1.5rem', borderRadius: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter' }}>← Go Back</button>
-            </div>
-          }
-        </div>
-      )}
+      <PageHeader
+        tag="MSBTE K-SCHEME CURRICULUM"
+        title="Syllabus Directory"
+        subtitle="Select your branch to inspect subject codes and download syllabus PDFs across Semesters 1 to 6."
+      />
 
-      <div className="page-hd"><p className="page-hd-tag">MSBTE K SCHEME</p><h1 className="page-hd-title">📋 Syllabus</h1><p className="page-hd-sub">Select your branch to view subject-wise syllabus for all semesters</p></div>
-
-      <div style={{ background: '#fff', borderRadius: 18, border: '1px solid var(--g100)', boxShadow: 'var(--sh-sm)', padding: 'clamp(.875rem,3vw,1.5rem)', marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '.875rem', marginBottom: '1rem' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '.5rem', background: 'linear-gradient(135deg,#0d3278,#1a4fa0)', padding: '.5rem 1.25rem', borderRadius: 9999, boxShadow: '0 4px 16px rgba(13,50,120,.25)', flexShrink: 0 }}>
-            <span style={{ fontSize: '1rem' }}>🏫</span>
-            <span style={{ color: '#fff', fontWeight: 800, fontSize: '.875rem', fontFamily: "'Space Grotesk',sans-serif", letterSpacing: '.5px' }}>Select Your Branch</span>
+      {/* Branch Selector Card */}
+      <div className="card card-padded" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div>
+            <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--navy)' }}>Select Engineering Branch</h2>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Search by name/code or pick a department directly</p>
           </div>
-          <div style={{ height: 2, flex: 1, background: 'linear-gradient(90deg,#dbeafe,transparent)' }} />
+          {selB && (
+            <button type="button" onClick={() => { setSelB(null); setAllData({}); setSubjectFilter(''); }} className="btn btn-outline btn-sm">
+              Change Branch
+            </button>
+          )}
         </div>
-        <div className="search-wrap">
-          <span className="search-icon">🔍</span>
-          <input className="search-input" value={searchQ} onChange={e => setSearchQ(e.target.value)} placeholder="Search branch e.g. CO, Civil, Computer..." />
-          {searchQ && <button className="search-clear" onClick={() => setSearchQ('')}>✕</button>}
-          {searchQ && (() => {
-            const filtered = SYLLABUS_BRANCHES.filter(br => br.name.toLowerCase().includes(searchQ.toLowerCase()) || br.code.toLowerCase().includes(searchQ.toLowerCase()));
-            return (
-              <div className="search-dropdown">
-                {filtered.length === 0
-                  ? <div style={{ padding: '.875rem 1rem', color: 'var(--g400)', fontSize: '.875rem', textAlign: 'center' }}>No branch found</div>
-                  : filtered.map(br => (
-                    <div key={br.code} className="search-item" onClick={() => { setSelB(br.code); setSearchQ(''); setSelSubject(null); }}>
-                      <span style={{ fontSize: '1.25rem', flexShrink: 0 }}>{br.icon}</span>
-                      <span style={{ fontWeight: 800, color: '#1a4fa0', fontSize: '.88rem', fontFamily: "'Space Grotesk',sans-serif", marginRight: '.375rem' }}>{br.code}</span>
-                      <span style={{ color: 'var(--g600)', fontSize: '.85rem' }}>{br.name}</span>
-                    </div>
-                  ))}
-              </div>
-            );
-          })()}
+
+        <div className="search-wrap" style={{ marginBottom: selB ? '0.875rem' : '1.125rem' }}>
+          <span className="search-icon"><Search size={17} /></span>
+          <input
+            className="search-input"
+            value={searchQ}
+            onChange={e => setSearchQ(e.target.value)}
+            placeholder="Search branch e.g. CO, Civil, Computer..."
+            aria-label="Search syllabus branch"
+          />
+          {searchQ && (
+            <button type="button" className="search-clear" onClick={() => setSearchQ('')} aria-label="Clear branch search">
+              <X size={13} />
+            </button>
+          )}
         </div>
-        {selB && !searchQ && (
-          <div style={{ marginTop: '.75rem', display: 'flex', alignItems: 'center', gap: '.5rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '.78rem', color: 'var(--g500)', fontWeight: 600 }}>Selected:</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.375rem', background: '#f97316', color: '#fff', padding: '.3rem .875rem .3rem .625rem', borderRadius: 9999, fontWeight: 700, fontSize: '.82rem' }}>
-              {b && b.icon} {b && b.name}
-              <button onClick={() => { setSelB(null); setAllData({}); setSelSubject(null); }} style={{ background: 'rgba(255,255,255,.25)', border: 'none', color: '#fff', borderRadius: '50%', width: 18, height: 18, cursor: 'pointer', fontSize: '.65rem', marginLeft: '.25rem' }}>✕</button>
-            </span>
+
+        {!selB && (
+          filteredBranches.length === 0 ? (
+            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', textAlign: 'center', padding: '1rem' }}>No matching branches found.</p>
+          ) : (
+            <div className="grid-branches">
+              {filteredBranches.map(br => (
+                <button
+                  key={br.code}
+                  type="button"
+                  onClick={() => { setSelB(br.code); setSearchQ(''); }}
+                  className="card card-hover"
+                  style={{ padding: '1.15rem 0.875rem', cursor: 'pointer', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', background: 'var(--bg)' }}
+                >
+                  <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--blue-soft)', color: 'var(--blue)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <BranchIcon name={br.iconName} size={21} />
+                  </div>
+                  <div style={{ fontWeight: 800, color: 'var(--navy)', fontSize: '0.95rem' }}>{br.code}</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>{br.name}</div>
+                </button>
+              ))}
+            </div>
+          )
+        )}
+
+        {selB && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-soft)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+              <span className="badge badge-blue">{b?.code}</span>
+              <span style={{ fontWeight: 700, color: 'var(--navy)', fontSize: '0.95rem' }}>{b?.name}</span>
+            </div>
+            <div className="search-wrap" style={{ minWidth: 'min(220px, 100%)', flex: '1 1 240px', maxWidth: 340 }}>
+              <span className="search-icon"><Search size={15} /></span>
+              <input
+                className="search-input"
+                style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', fontSize: '0.85rem' }}
+                value={subjectFilter}
+                onChange={e => setSubjectFilter(e.target.value)}
+                placeholder="Filter subjects across semesters..."
+              />
+              {subjectFilter && (
+                <button type="button" className="search-clear" onClick={() => setSubjectFilter('')} aria-label="Clear subject filter">
+                  <X size={12} />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {!selSubject && selB && !loadingAll && (
+      {selB && loadingAll && <CardSkeleton count={3} cols="grid-1" />}
+
+      {selB && !loadingAll && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {SEMS.map(s => {
-            const list = allData[s] || [];
+            const rawList = allData[s] || [];
+            const list = rawList.filter(item => {
+              if (!subjectFilter.trim()) return true;
+              const q = subjectFilter.toLowerCase();
+              return (item.subjectName || '').toLowerCase().includes(q) || (item.subjectCode || '').toLowerCase().includes(q);
+            });
+
             return (
-              <div key={s} style={{ background: '#fff', borderRadius: 18, border: '1px solid var(--g100)', boxShadow: 'var(--sh-sm)', overflow: 'hidden' }}>
-                <div className="sec-hd">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '.75rem' }}>
-                    <div className="sec-num">{s}</div>
+              <div key={s} className="card" style={{ overflow: 'hidden' }}>
+                <div style={{ background: 'var(--navy)', color: '#fff', padding: '0.875rem 1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <div style={{ width: 34, height: 34, borderRadius: 9, background: 'rgba(6, 182, 212, 0.22)', color: '#67E8F9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>
+                      {s}
+                    </div>
                     <div>
-                      <p style={{ color: '#fff', fontWeight: 800, fontSize: '.9375rem', fontFamily: "'Space Grotesk',sans-serif", lineHeight: 1 }}>Semester {s}</p>
-                      <p style={{ color: 'rgba(255,255,255,.6)', fontSize: '.72rem', marginTop: 2 }}>{list.length} subject{list.length !== 1 ? 's' : ''}</p>
+                      <div style={{ fontWeight: 800, fontSize: '0.975rem', fontFamily: "'Manrope', sans-serif" }}>Semester {s}</div>
+                      <div style={{ fontSize: '0.74rem', color: 'rgba(255,255,255,0.68)' }}>{list.length} subject{list.length !== 1 ? 's' : ''}</div>
                     </div>
                   </div>
-                  {isAdmin && <button onClick={() => openAdd(s)} style={{ background: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.35)', color: '#fff', padding: '.35rem .875rem', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter', fontSize: '.78rem', whiteSpace: 'nowrap' }}>+ Add</button>}
+                  {isAdmin && (
+                    <button type="button" onClick={() => openAdd(s)} className="btn btn-cyan btn-sm">
+                      <Plus size={14} /> Add Subject
+                    </button>
+                  )}
                 </div>
-                {list.length === 0
-                  ? <div style={{ padding: '1.25rem 1.5rem', textAlign: 'center', color: 'var(--g400)', fontSize: '.85rem', background: '#fafafa' }}>
-                    {isAdmin ? <span>No subjects yet — <span onClick={() => openAdd(s)} style={{ color: '#1a4fa0', fontWeight: 700, cursor: 'pointer' }}>+ Add one</span></span> : 'No subjects uploaded yet.'}
+
+                {list.length === 0 ? (
+                  <div style={{ padding: '1.25rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                    {isAdmin ? (
+                      <button type="button" onClick={() => openAdd(s)} className="btn btn-outline btn-sm">
+                        <Plus size={14} /> Add Semester {s} Subject
+                      </button>
+                    ) : (
+                      subjectFilter ? 'No subjects match your filter in this semester.' : 'No syllabus entries uploaded for this semester yet.'
+                    )}
                   </div>
-                  : <div className="tbl-wrap" style={{ marginTop: 0 }}>
+                ) : (
+                  <div className="tbl-wrap" style={{ border: 'none', borderRadius: 0 }}>
                     <table className="tbl">
                       <thead>
                         <tr>
-                          <th style={{ width: 40 }}>Sr.</th>
+                          <th style={{ width: 52 }}>Sr.</th>
                           <th>Course Title</th>
-                          <th style={{ width: 110 }}>Course Code</th>
-                          <th style={{ width: 100, textAlign: 'center' }}>Syllabus</th>
-                          {isAdmin && <th style={{ width: 100, textAlign: 'center' }}>Actions</th>}
+                          <th style={{ width: 120 }}>Code</th>
+                          <th style={{ width: 90 }}>Scheme</th>
+                          <th style={{ width: 170, textAlign: 'right' }}>Syllabus</th>
+                          {isAdmin && <th style={{ width: 110, textAlign: 'center' }}>Admin</th>}
                         </tr>
                       </thead>
                       <tbody>
-                        {list.map((item, i) => (
-                          <tr key={item.id}>
-                            <td style={{ color: 'var(--g400)', fontWeight: 700 }}>{i + 1}</td>
-                            <td><span onClick={() => setSelSubject({ ...item, sem: s })} style={{ fontWeight: 700, color: '#1a4fa0', fontSize: '.9rem', cursor: 'pointer', fontFamily: "'Space Grotesk',sans-serif", textDecoration: 'underline', textDecorationColor: '#bfdbfe', textUnderlineOffset: 3 }} onMouseEnter={e => e.currentTarget.style.color = '#0d3278'} onMouseLeave={e => e.currentTarget.style.color = '#1a4fa0'}>{item.subjectName}</span></td>
-                            <td><span style={{ background: '#f0f7ff', color: '#1a4fa0', fontSize: '.78rem', fontWeight: 800, padding: '3px 9px', borderRadius: 7, fontFamily: "'Space Grotesk',sans-serif" }}>{item.subjectCode}</span></td>
-                            <td style={{ textAlign: 'center' }}>{item.pdfUrl ? <button onClick={() => setSelSubject({ ...item, sem: s })} style={{ background: 'linear-gradient(135deg,#0d3278,#1a4fa0)', color: '#fff', border: 'none', padding: '.35rem .875rem', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter', fontSize: '.75rem', whiteSpace: 'nowrap' }}>📋 View</button> : <span style={{ color: 'var(--g300)', fontSize: '.75rem', fontWeight: 600 }}>—</span>}</td>
-                            {isAdmin && <td style={{ textAlign: 'center' }}><div style={{ display: 'flex', gap: '.375rem', justifyContent: 'center' }}><button onClick={() => openEdit({ ...item, sem: s })} style={{ background: '#fef3c7', color: '#92400e', border: 'none', padding: '.3rem .625rem', borderRadius: 6, fontWeight: 700, cursor: 'pointer', fontSize: '.72rem', fontFamily: 'Inter' }}>✏️</button><button onClick={() => delSubject({ ...item, sem: s })} style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '.3rem .625rem', borderRadius: 6, fontWeight: 700, cursor: 'pointer', fontSize: '.72rem', fontFamily: 'Inter' }}>🗑</button></div></td>}
-                          </tr>
-                        ))}
+                        {list.map((item, i) => {
+                          const dlHref = item.dlUrl || dlUrlFn(item.pdfUrl);
+                          return (
+                            <tr key={item.id}>
+                              <td style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{i + 1}</td>
+                              <td>
+                                {item.pdfUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openSyllabusPdf(item, s)}
+                                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 700, color: 'var(--navy)', textAlign: 'left', fontSize: '0.9rem' }}
+                                  >
+                                    {item.subjectName}
+                                  </button>
+                                ) : (
+                                  <span style={{ fontWeight: 700, color: 'var(--navy)' }}>{item.subjectName}</span>
+                                )}
+                              </td>
+                              <td>
+                                <span className="badge badge-blue">{item.subjectCode}</span>
+                              </td>
+                              <td>
+                                <span className="badge badge-slate">{item.scheme || 'K'}</span>
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                {item.pdfUrl ? (
+                                  <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                                    <button type="button" onClick={() => openSyllabusPdf(item, s)} className="btn btn-primary btn-sm">
+                                      <Eye size={14} /> View
+                                    </button>
+                                    {dlHref && (
+                                      <a href={dlHref} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm" aria-label={`Download ${item.subjectName}`}>
+                                        <Download size={14} />
+                                      </a>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span style={{ color: 'var(--text-subtle)', fontSize: '0.8rem' }}>Pending</span>
+                                )}
+                              </td>
+                              {isAdmin && (
+                                <td style={{ textAlign: 'center' }}>
+                                  <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+                                    <button type="button" onClick={() => openEdit({ ...item, sem: s })} className="btn btn-warning btn-sm" aria-label="Edit subject">
+                                      <Pencil size={13} />
+                                    </button>
+                                    <button type="button" onClick={() => setConfirmDelItem({ ...item, sem: s })} className="btn btn-danger btn-sm" aria-label="Delete subject">
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
-                }
+                )}
               </div>
             );
           })}
         </div>
       )}
-      {!selSubject && selB && loadingAll && <div style={{ textAlign: 'center', padding: '4rem' }}><div className="spinner" /><p style={{ color: 'var(--g400)', marginTop: '1rem', fontWeight: 600 }}>Loading all semesters...</p></div>}
-      {!selSubject && !selB && <div className="empty"><div className="empty-icon">🔍</div><p style={{ fontWeight: 700, color: 'var(--g600)' }}>Search and select a branch above</p><p style={{ color: 'var(--g400)', fontSize: '.875rem', marginTop: '.375rem' }}>Subject-wise syllabus for all 6 semesters will appear here</p></div>}
+
+      {!selB && (
+        <EmptyState
+          icon={ClipboardList}
+          title="Choose a branch above to view syllabus"
+          description="All six semesters and subject codes for the selected branch will load cleanly."
+        />
+      )}
     </div>
   );
 }

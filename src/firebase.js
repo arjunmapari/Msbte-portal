@@ -33,8 +33,9 @@ export const fbLoad = async () => {
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 };
 export const fbAdd = async (data) => {
-  const r = await addDoc(collection(db, 'papers'), { ...data, ts: Date.now() });
-  return { id: r.id, ...data, ts: Date.now() };
+  const ts = Date.now();
+  const r = await addDoc(collection(db, 'papers'), { ...data, ts });
+  return { id: r.id, ...data, ts };
 };
 export const fbDel = async (id) => {
   await deleteDoc(doc(db, 'papers', id));
@@ -78,12 +79,40 @@ export const fbLoadSyl = async (br, s) => {
   return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.subjectCode || '').localeCompare(b.subjectCode || ''));
 };
 export const fbAddSyl = async (data) => {
-  const r = await addDoc(collection(db, 'syllabus'), { ...data, ts: Date.now() });
-  return { id: r.id, ...data, ts: Date.now() };
+  const ts = Date.now();
+  const r = await addDoc(collection(db, 'syllabus'), { ...data, ts });
+  return { id: r.id, ...data, ts };
 };
 export const fbDelSyl = async (id) => {
   await deleteDoc(doc(db, 'syllabus', id));
 };
 export const fbUpdateSyl = async (id, data) => {
   await updateDoc(doc(db, 'syllabus', id), data);
+};
+
+/* ── Notifications (optional Firestore collection; degrades gracefully if empty/restricted) ── */
+export const fbLoadNotifications = async () => {
+  try {
+    const snap = await getDocs(query(collection(db, 'notifications'), orderBy('ts', 'desc')));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  } catch {
+    return [];
+  }
+};
+export const fbAddNotification = async (data) => {
+  const ts = Date.now();
+  const r = await addDoc(collection(db, 'notifications'), { ...data, ts });
+  return { id: r.id, ...data, ts };
+};
+export const fbDelNotification = async (id) => {
+  await deleteDoc(doc(db, 'notifications', id));
+};
+
+/* ── Contact Messages ── */
+export const fbLoadMessages = async () => {
+  const snap = await getDocs(query(collection(db, 'contactMessages'), orderBy('ts', 'desc')));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
+export const fbMarkMessageStatus = async (id, status) => {
+  await updateDoc(doc(db, 'contactMessages', id), { status });
 };
